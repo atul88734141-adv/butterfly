@@ -41,7 +41,8 @@ function scan(opts) {
         if (qty < 1) continue;
         const w = k2 - k1, cost = a.ask + c.ask - 2 * b.bid;
         const fees = fee(u, a.ask) + fee(u, c.ask) + 2 * fee(u, b.bid), net = cost + fees;
-        out[u].push({ u, type, exp, k1, k2, k3, w, cost, legs: [a, b, c], fees, net, best: w - cost, worst: -cost, rr: cost <= 0 ? Infinity : (w - cost) / cost, qty });
+        out[u].push({ u, type, exp, k1, k2, k3, w, cost, legs: [a, b, c], fees, net, best: w - cost, worst: -cost, rr: cost <= 0 ? Infinity : (w - cost) / cost, qty,
+          eat: Math.max(Math.abs(a.ask - a.bid) / 2, 2 * Math.abs(b.ask - b.bid) / 2, Math.abs(c.ask - c.bid) / 2) });
         n++;
       }
     }
@@ -80,8 +81,13 @@ function setStatus(cls, txt) { $("#dot").className = "dot " + cls; $("#status").
 
 function render() {
   const A = state.tab, all = state.res[A];
+  const eatOn = $("#f-eat").checked, feesOn = $("#f-fees").checked;
+  const ec = (r) => (eatOn ? r.cost - r.eat : r.cost);                 // effective cost (optionally minus the spread we capture)
+  const rrOf = (r) => (ec(r) <= 0 ? Infinity : (r.w - ec(r)) / ec(r));
+  $("#th-cost").innerHTML = (eatOn ? "Net cost − spread" : "Net cost") + "<small>neg = credit</small>";
+  $("#th-fees").hidden = !feesOn;
   for (const k of ["BTC", "ETH"]) {
-    const n = state.res[k].filter((r) => r.cost < 0).length, b = $("#n-" + k);
+    const n = state.res[k].filter((r) => ec(r) < 0).length, b = $("#n-" + k);
     b.textContent = n + " arb"; b.classList.toggle("on", n > 0);
   }
 
@@ -96,10 +102,10 @@ function render() {
   }
 
   const ty = $("#f-type").value, ex = fe.value, arbOnly = $("#f-arb").checked, sort = $("#f-sort").value;
-  let rows = all.filter((r) => (!ty || r.type === ty) && (!ex || r.exp === ex) && (!arbOnly || r.cost < 0));
-  const cmp = { cost: (a, b) => a.cost - b.cost || b.qty - a.qty, rr: (a, b) => b.rr - a.rr || a.cost - b.cost, profit: (a, b) => b.best - a.best };
+  let rows = all.filter((r) => (!ty || r.type === ty) && (!ex || r.exp === ex) && (!arbOnly || ec(r) < 0));
+  const cmp = { cost: (a, b) => ec(a) - ec(b) || b.qty - a.qty, rr: (a, b) => { const d = rrOf(b) - rrOf(a); return (d !== d ? 0 : d) || ec(a) - ec(b); }, profit: (a, b) => (b.w - ec(b)) - (a.w - ec(a)) };
   rows.sort(cmp[sort]);
-  const arbs = all.filter((r) => r.cost < 0), bestArb = arbs.reduce((m, r) => Math.max(m, -r.cost), 0);
+  const arbs = all.filter((r) => ec(r) < 0), bestArb = arbs.reduce((m, r) => Math.max(m, -ec(r)), 0);
   const lot = LOT[A], real = all.filter((r) => r.net < 0).length;
 
   $("#stats").innerHTML = `
@@ -108,28 +114,31 @@ function render() {
     <div class="stat ${arbs.length ? "hl" : ""}"><span>Arbitrage found</span><b>${arbs.length}</b></div>
     <div class="stat ${bestArb ? "hl" : ""}"><span>Best locked profit</span><b>${bestArb ? "$" + fmt(bestArb) : "—"}</b></div>
     <div class="stat ${real ? "hl" : ""}"><span>Profitable after fees</span><b>${real}</b></div>
-    <div class="stat"><span>Lowest cost</span><b>${all.length ? money(Math.min(...all.map((r) => r.cost))) : "—"}</b></div>`;
+    <div class="stat"><span>Lowest cost</span><b>${all.length ? money(Math.min(...all.map(ec))) : "—"}</b></div>`;
 
   $("#rows").innerHTML = rows.length
     ? rows.slice(0, +$("#f-rows").value).map((r, i) => {
-        const arb = r.cost < 0;
+        const c = ec(r), arb = c < 0, worst1 = -c, best1 = r.w - c;
         return `<tr class="${arb ? "arb" : ""}">
           <td data-l="#">${i + 1}</td>
           <td data-l="Expiry">${fd(r.exp)}</td>
           <td data-l="Type"><span class="pill ${r.type}">${r.type === "C" ? "Call" : "Put"}</span></td>
           <td data-l="Strikes" class="strikes"><div class="legs">${leg(r.legs[0], "ask")}${leg(r.legs[1], "bid", true)}${leg(r.legs[2], "ask")}</div></td>
           <td data-l="Width">${fmt(r.w, 0)}</td>
-          <td data-l="Net cost" class="${arb ? "pos" : ""}"><span>${money(r.cost)}<small>${money(r.cost * lot)}/lot</small></span></td>
-          <td data-l="Worst" class="${r.worst >= 0 ? "pos" : "neg"}">${money(r.worst)}</td>
-          <td data-l="Best" class="pos">${money(r.best)}</td>
-          <td data-l="R : R">${arb ? "∞" : fmt(r.rr, 1) + "×"}</td>
+          <td data-l="Net cost" class="${arb ? "pos" : ""}"><span>${money(c)}<small>${money(c * lot)}/lot</small>${eatOn ? `<small>spread −${money(r.eat)}</small>` : ""}</span></td>
+          ${feesOn ? `<td data-l="Fees" class="neg"><span>${money(r.fees)}<small>${money(r.fees * lot)}/lot</small></span></td>` : ""}
+          <td data-l="Worst" class="${worst1 >= 0 ? "pos" : "neg"}">${money(worst1)}</td>
+          <td data-l="Best" class="${best1 > 0 ? "pos" : "neg"}">${money(best1)}</td>
+          <td data-l="R : R">${arb ? "∞" : fmt(rrOf(r), 1) + "×"}</td>
           <td data-l="Qty">${fmt(r.qty, 0)}</td>
           <td data-l="Signal">${arb ? '<span class="sig">ARB</span>' : '<span class="sig no">—</span>'}</td></tr>`;
       }).join("")
-    : '<tr><td colspan="11" class="empty">No butterflies match these filters right now.</td></tr>';
+    : '<tr><td colspan="${feesOn ? 12 : 11}" class="empty">No butterflies match these filters right now.</td></tr>';
 
   // Section 2: actual P/L after opening fees (sorted by cost + fees, lowest first)
-  const f2 = all.filter((r) => (!ty || r.type === ty) && (!ex || r.exp === ex))
+  const minP = parseFloat($("#f-minp").value) || 0;
+  const f2 = all.filter((r) => (!ty || r.type === ty) && (!ex || r.exp === ex) &&
+      r.legs[0].ask > minP && r.legs[1].bid > minP && r.legs[2].ask > minP)
     .sort((a, b) => a.net - b.net || b.qty - a.qty).slice(0, +$("#f-rows").value);
   $("#rows2").innerHTML = f2.length
     ? f2.map((r, i) => {
@@ -158,6 +167,7 @@ document.querySelectorAll(".tab").forEach((b) =>
     render();
   })
 );
-["#f-exp", "#f-type", "#f-sort", "#f-rows", "#f-arb"].forEach((s) => $(s).addEventListener("change", render));
+["#f-exp", "#f-type", "#f-sort", "#f-rows", "#f-arb", "#f-eat", "#f-fees"].forEach((s) => $(s).addEventListener("change", render));
+$("#f-minp").addEventListener("input", render);
 $("#f-int").addEventListener("change", load);
 load();
