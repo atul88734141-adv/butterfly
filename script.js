@@ -6,6 +6,13 @@ const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","
 const $ = (s) => document.querySelector(s);
 const state = { tab: "BTC", res: { BTC: [], ETH: [] }, spot: {}, scanned: 0, updated: null, timer: null };
 
+// ---------- Pinning ----------
+const KEY = (r) => [r.u, r.type, r.exp, r.k1, r.k2, r.k3].join("|");
+const loadPins = () => { try { return new Set(JSON.parse(localStorage.getItem("bf-pins") || "[]")); } catch { return new Set(); } };
+const savePins = () => { try { localStorage.setItem("bf-pins", JSON.stringify([...state.pins])); } catch {} };
+state.pins = loadPins();
+const isPin = (r) => state.pins.has(KEY(r));
+
 const fmt = (n, d = 2) => n.toLocaleString("en-US", { maximumFractionDigits: d });
 const money = (n) => (n < 0 ? "−$" : "$") + fmt(Math.abs(n));
 const ek = (e) => +("20" + e.slice(4, 6) + e.slice(2, 4) + e.slice(0, 2));   // DDMMYY -> sortable
@@ -105,6 +112,8 @@ function render() {
   let rows = all.filter((r) => (!ty || r.type === ty) && (!ex || r.exp === ex) && (!arbOnly || ec(r) < 0));
   const cmp = { cost: (a, b) => ec(a) - ec(b) || b.qty - a.qty, rr: (a, b) => { const d = rrOf(b) - rrOf(a); return (d !== d ? 0 : d) || ec(a) - ec(b); }, profit: (a, b) => (b.w - ec(b)) - (a.w - ec(a)) };
   rows.sort(cmp[sort]);
+  const pinnedRows = all.filter(isPin).sort(cmp[sort]);                 // always shown, ignores filters
+  rows = [...pinnedRows, ...rows.filter((r) => !isPin(r)).slice(0, +$("#f-rows").value)];
   const arbs = all.filter((r) => ec(r) < 0), bestArb = arbs.reduce((m, r) => Math.max(m, -ec(r)), 0);
   const lot = LOT[A], real = all.filter((r) => r.net < 0).length;
 
@@ -117,10 +126,10 @@ function render() {
     <div class="stat"><span>Lowest cost</span><b>${all.length ? money(Math.min(...all.map(ec))) : "—"}</b></div>`;
 
   $("#rows").innerHTML = rows.length
-    ? rows.slice(0, +$("#f-rows").value).map((r, i) => {
-        const c = ec(r), arb = c < 0, worst1 = -c, best1 = r.w - c;
-        return `<tr class="${arb ? "arb" : ""}">
-          <td data-l="#">${i + 1}</td>
+    ? rows.map((r, i) => {
+        const c = ec(r), arb = c < 0, worst1 = -c, best1 = r.w - c, pin = isPin(r);
+        return `<tr class="${arb ? "arb" : ""}${pin ? " pinned" : ""}" data-k="${KEY(r)}">
+          <td data-l="#">${pin ? "📌" : i + 1}</td>
           <td data-l="Expiry">${fd(r.exp)}</td>
           <td data-l="Type"><span class="pill ${r.type}">${r.type === "C" ? "Call" : "Put"}</span></td>
           <td data-l="Strikes" class="strikes"><div class="legs">${leg(r.legs[0], "ask")}${leg(r.legs[1], "bid", true)}${leg(r.legs[2], "ask")}</div></td>
@@ -133,18 +142,22 @@ function render() {
           <td data-l="Qty">${fmt(r.qty, 0)}</td>
           <td data-l="Signal">${arb ? '<span class="sig">ARB</span>' : '<span class="sig no">—</span>'}</td></tr>`;
       }).join("")
-    : '<tr><td colspan="${feesOn ? 12 : 11}" class="empty">No butterflies match these filters right now.</td></tr>';
+    : `<tr><td colspan="${feesOn ? 12 : 11}" class="empty">No butterflies match these filters right now.</td></tr>`;
 
   // Section 2: actual P/L after opening fees (sorted by cost + fees, lowest first)
   const minP = parseFloat($("#f-minp").value) || 0;
-  const f2 = all.filter((r) => (!ty || r.type === ty) && (!ex || r.exp === ex) &&
-      r.legs[0].ask > minP && r.legs[1].bid > minP && r.legs[2].ask > minP)
-    .sort((a, b) => a.net - b.net || b.qty - a.qty).slice(0, +$("#f-rows").value);
+  const cmp2 = (a, b) => a.net - b.net || b.qty - a.qty;
+  const f2 = [
+    ...all.filter(isPin).sort(cmp2),                                    // pinned always on top
+    ...all.filter((r) => !isPin(r) && (!ty || r.type === ty) && (!ex || r.exp === ex) &&
+        r.legs[0].ask > minP && r.legs[1].bid > minP && r.legs[2].ask > minP)
+      .sort(cmp2).slice(0, +$("#f-rows").value),
+  ];
   $("#rows2").innerHTML = f2.length
     ? f2.map((r, i) => {
-        const worst = -r.net, best = r.w - r.net, win = worst > 0;
-        return `<tr class="${win ? "arb" : ""}">
-          <td data-l="#">${i + 1}</td>
+        const worst = -r.net, best = r.w - r.net, win = worst > 0, pin = isPin(r);
+        return `<tr class="${win ? "arb" : ""}${pin ? " pinned" : ""}" data-k="${KEY(r)}">
+          <td data-l="#">${pin ? "📌" : i + 1}</td>
           <td data-l="Expiry">${fd(r.exp)}</td>
           <td data-l="Type"><span class="pill ${r.type}">${r.type === "C" ? "Call" : "Put"}</span></td>
           <td data-l="Strikes" class="strikes"><div class="legs">${leg(r.legs[0], "ask")}${leg(r.legs[1], "bid", true)}${leg(r.legs[2], "ask")}</div></td>
@@ -170,4 +183,44 @@ document.querySelectorAll(".tab").forEach((b) =>
 ["#f-exp", "#f-type", "#f-sort", "#f-rows", "#f-arb", "#f-eat", "#f-fees"].forEach((s) => $(s).addEventListener("change", render));
 $("#f-minp").addEventListener("input", render);
 $("#f-int").addEventListener("change", load);
+
+// ---------- Right-click (or long-press on touch) menu ----------
+const menu = document.createElement("div");
+menu.id = "ctx";
+menu.hidden = true;
+document.body.appendChild(menu);
+const hideMenu = () => { menu.hidden = true; };
+
+function showMenu(x, y, key) {
+  const pinned = state.pins.has(key);
+  menu.innerHTML = `<button>${pinned ? "📌 Unpin from top" : "📌 Pin to top"}</button>`;
+  menu.firstChild.onclick = () => {
+    pinned ? state.pins.delete(key) : state.pins.add(key);
+    savePins(); hideMenu(); render();
+  };
+  menu.hidden = false;
+  menu.style.left = Math.min(x, innerWidth - menu.offsetWidth - 8) + "px";
+  menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 8) + "px";
+}
+
+document.addEventListener("contextmenu", (e) => {
+  const tr = e.target.closest("#rows tr[data-k], #rows2 tr[data-k]");
+  if (!tr) return hideMenu();
+  e.preventDefault();
+  showMenu(e.clientX, e.clientY, tr.dataset.k);
+});
+document.addEventListener("click", (e) => { if (!menu.contains(e.target)) hideMenu(); });
+document.addEventListener("scroll", hideMenu, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideMenu(); });
+
+// Long-press fallback for phones (iOS doesn't fire contextmenu)
+let lp;
+document.addEventListener("touchstart", (e) => {
+  const tr = e.target.closest("#rows tr[data-k], #rows2 tr[data-k]");
+  if (!tr) return;
+  const t = e.touches[0];
+  lp = setTimeout(() => showMenu(t.clientX, t.clientY, tr.dataset.k), 550);
+}, { passive: true });
+["touchend", "touchmove", "touchcancel"].forEach((ev) => document.addEventListener(ev, () => clearTimeout(lp), { passive: true }));
+
 load();

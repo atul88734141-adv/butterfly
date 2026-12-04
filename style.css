@@ -57,6 +57,12 @@ tr.arb td:first-child{box-shadow:inset 3px 0 var(--good)}
 .sig.no{background:none;color:var(--mut);font-weight:500}
 .empty{padding:40px;text-align:center;color:var(--mut)}
 .note{margin-top:16px;color:var(--mut);font-size:.78rem;line-height:1.55}
+tr.pinned{background:linear-gradient(90deg,#7c5cff33,transparent)}
+tr.pinned td:first-child{box-shadow:inset 3px 0 var(--acc)}
+#ctx{position:fixed;z-index:100;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px;box-shadow:0 10px 30px #000a}
+#ctx[hidden]{display:none}
+#ctx button{display:block;width:100%;background:none;border:0;color:var(--txt);font:inherit;font-size:.88rem;padding:9px 14px;border-radius:7px;cursor:pointer;text-align:left;white-space:nowrap}
+#ctx button:hover{background:#1a2342}
 /* ---------- Responsive layout ---------- */
 @media (max-width: 900px) {
   .nav{padding:11px 16px;gap:12px}
